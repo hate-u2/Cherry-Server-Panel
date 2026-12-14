@@ -1,0 +1,35 @@
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "server_dir": "server",
+  "jar": "server.jar",
+  "java_path": "java",
+  "xms": "2G",
+  "xmx": "4G",
+  "jvm_args": "",
+  "server_args": "nogui",
+  "auto_start": false,
+  "restart_on_crash": true,
+  "stop_timeout": 90,
+  "restart_times": [
+    "05:00"
+  ],
+  "restart_warn": true,
+  "backup_enabled": false,
+  "backup_time": "04:30",
+  "backup_keep": 7,
+  "backup_before_restart": false,
+  "queue_mode": false,
+  "users": {},
+  "discord_webhook": "",
+  "discord_token": "",
+  "discord_channel": "",
+  "discord_events": [
+    "start",
+    "stop",
+    "crash",
+    "backup"
+  ],
+  "pw_salt": "c6acd4bbe8704b48b9b6f86996f5f868",
+  "pw_hash": "80263e8fd94f64c4edb877ee41760cee43318d754985afb609da65f89efefd01"
+}
