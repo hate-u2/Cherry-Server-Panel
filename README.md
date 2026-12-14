@@ -1,6 +1,6 @@
 # Cherry Server Panel
 
-# THIS PANEL WAS ASSISTED WITH CLAUDE
+## THIS PANEL WAS ASSISTED WITH CLAUDE
 
 A self-hosted Minecraft server panel.
 
