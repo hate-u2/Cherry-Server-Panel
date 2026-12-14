@@ -1,6 +1,6 @@
 # Cherry Server Panel
 
-A self-hosted Minecraft server panel (cherry blossom edition).
+A self-hosted Minecraft server panel.
 
 Runs on the PC that hosts your server. Open it from any PC on your network.
 
