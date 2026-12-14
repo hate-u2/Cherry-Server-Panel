@@ -11,7 +11,7 @@ Runs on the PC that hosts your server. Open it from any PC on your network.
 2. Right-click `open-firewall.bat` -> **Run as administrator** (once).
 3. Double-click `start.bat`. A window opens and prints a **setup code**.
 4. On your main PC open **http://SERVER-PC-IP:8080** (the panel window prints the exact address), enter the setup code and choose a password.
-5. Settings -> **Server software** -> install Paper (or upload your own jar in Files).
+5. Settings -> **Server software** -> install Paper / PurPur / Folia / Fabric / Vanilla (or upload your own jar in Files).
 6. Press **Start** (you'll be asked to accept the Minecraft EULA once).
 
 ## Good to know
