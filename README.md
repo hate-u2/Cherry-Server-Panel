@@ -27,13 +27,10 @@ Updating a plugin or mod while the server runs asks you to turn on **queue mode*
 For your own jars: **Plugins & mods -> Installed -> Replace jar** (or **Upload jar**). The old jar is found by the plugin name inside it, so the file name can change. The replaced jar is kept in `server/update-queue/previous/`.
 
 ## Updating the panel from GitHub
-1. Put your repository on the one line in `github_repo.txt` (it must be public).
+1. If you wish to improve on the design or build upon it. Put your own repository on the one line in `github_repo.txt` (it must be public).
 2. **Settings -> Panel updates -> Check GitHub -> Update now**, or close the panel and run `update.bat`.
 
 Only program files are written. `server/`, `backups/`, `panel_config.json` and `panel_installed.json` are never touched. Previous program files go to `panel-backups/`.
-
-## Moving from the old CherryMC panel
-Close the old panel, then copy the new files into the same folder and choose "Replace". Your settings, password and server stay. (Once your GitHub repository is set up, you can instead copy just `update.py`, `update.bat` and `github_repo.txt` into the old folder and run `update.bat`.)
 
 ## Publishing this panel
 - **Never upload `panel_config.json`** (it holds your password hash), `server/` or `backups/`.
