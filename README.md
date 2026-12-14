@@ -1,5 +1,7 @@
 # Cherry Server Panel
 
+# THIS PANEL WAS ASSISTED WITH CLAUDE
+
 A self-hosted Minecraft server panel.
 
 Runs on the PC that hosts your server. Open it from any PC on your network.
