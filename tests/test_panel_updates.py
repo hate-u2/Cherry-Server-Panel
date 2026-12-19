@@ -175,6 +175,19 @@ class PluginUpdateTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertIn("/channels/987654321098765/messages", request.full_url)
 
+    def test_started_bot_takes_precedence_over_saved_changelog_webhook(self):
+        cfg = dict(panel.DEFAULTS, discord_token="t" * 40,
+                   discord_channel="123456789012345",
+                   discord_changelog_channel="987654321098765",
+                   discord_changelog_webhook="https://discord.com/api/webhooks/111111/old-webhook")
+        with mock.patch.object(panel, "load_cfg", return_value=cfg), \
+             mock.patch.dict(panel.discord_integration._discord_bot, {"status": "online"}), \
+             mock.patch("urllib.request.urlopen") as urlopen:
+            panel.discord_send("Plugin updated", "plugin_update")
+        request = urlopen.call_args.args[0]
+        self.assertIn("/channels/987654321098765/messages", request.full_url)
+        self.assertEqual(request.get_header("Authorization"), "Bot " + cfg["discord_token"])
+
     def test_existing_discord_settings_enable_new_plugin_events_by_default(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "panel_config.json")

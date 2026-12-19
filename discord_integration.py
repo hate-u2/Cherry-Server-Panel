@@ -192,6 +192,8 @@ def discord_target(c, event):
     changelog = event in ("plugin_install", "plugin_update")
     webhook = c.get("discord_changelog_webhook", "") if changelog else ""
     webhook = webhook or c.get("discord_webhook", "")
+    if c.get("discord_token") and discord_bot_status()["status"] in ("starting", "online"):
+        webhook = ""
     channels = c.get("discord_event_channels", {})
     channel = channels.get(event, "") if isinstance(channels, dict) else ""
     channel = channel or (c.get("discord_changelog_channel", "") if changelog else "")
