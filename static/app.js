@@ -100,6 +100,7 @@ function sendFile(url, file, progress) {
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
     x.open("POST", url);
+    if (S.csrf) x.setRequestHeader("X-CSRF-Token", S.csrf);
     x.upload.onprogress = e => { if (e.lengthComputable) progress(e.loaded / e.total); };
     x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { /* ignore */ } x.status === 200 ? res(d) : rej(new Error(d.error || "Upload failed")); };
     x.onerror = () => rej(new Error("Connection lost"));
@@ -1173,6 +1174,7 @@ VIEWS.files = el => {
   const send = (it, dir, u) => new Promise((res, rej) => {
     const x = new XMLHttpRequest();
     x.open("POST", `/api/files/upload?path=${enc(dir)}&name=${enc(it.name)}&overwrite=1`);
+    if (S.csrf) x.setRequestHeader("X-CSRF-Token", S.csrf);
     x.upload.onprogress = e => { if (e.lengthComputable) { u.progress = e.loaded / e.total; renderTasks(); } };
     x.onload = () => { if (x.status === 200) res(); else { let m = "Upload failed"; try { m = JSON.parse(x.responseText).error; } catch (e) { /* ignore */ } rej(new Error(m)); } };
     x.onerror = () => rej(new Error("Connection lost"));
