@@ -4088,11 +4088,12 @@ def discord_save(h, q, b):
             c["discord_changelog_webhook"] = c["discord_changelog_channel"] = ""
             c["discord_event_channels"] = {}
         for field in ("plugin_install_template", "plugin_update_template"):
-            template = str(b.get(field, c["discord_" + field + "_template"])).strip()
+            config_key = "discord_" + field
+            template = str(b.get(field, c[config_key])).strip()
             placeholders = set(re.findall(r"\{([a-z_]+)\}", template))
             if not template or len(template) > 500 or placeholders - allowed_placeholders or ("{" in re.sub(r"\{[a-z_]+\}", "", template) or "}" in re.sub(r"\{[a-z_]+\}", "", template)):
                 raise ApiError(f"Invalid {field.replace('_', ' ')}")
-            c["discord_" + field + "_template"] = template
+            c[config_key] = template
         selected_events = b.get("events", c["discord_events"])
         if not isinstance(selected_events, list) or not all(isinstance(e, str) and e in EVENTS for e in selected_events):
             raise ApiError("Choose valid Discord notification events")

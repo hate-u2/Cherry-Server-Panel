@@ -11,6 +11,21 @@ import panel
 
 
 class DiscordNotificationTests(unittest.TestCase):
+    def test_discord_settings_save_uses_existing_template_config_keys(self):
+        config = dict(panel.DEFAULTS)
+        with mock.patch.object(panel, "load_cfg", return_value=config), \
+             mock.patch.object(panel, "save_cfg") as save:
+            result = panel.discord_save(None, {}, {
+                "events": [],
+                "plugin_install_template": "Added {plugin}",
+                "plugin_update_template": "Updated {plugin}",
+            })
+
+        self.assertTrue(result["ok"])
+        saved = save.call_args.args[0]
+        self.assertEqual(saved["discord_plugin_install_template"], "Added {plugin}")
+        self.assertEqual(saved["discord_plugin_update_template"], "Updated {plugin}")
+
     def test_save_and_start_persists_token_without_channel_or_server(self):
         config = {}
         token = "t" * 50
