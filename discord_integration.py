@@ -1,9 +1,12 @@
 """Discord Integration service extracted from the panel composition root."""
+import asyncio
+import hashlib
 import os
 import threading
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import TYPE_CHECKING
 
-_OWN_EXPORTS = frozenset(('discord_delivery_load', 'discord_delivery_save', 'discord_is_configured', 'discord_send', 'discord_target', 'dispatch_discord_notifications', 'notify', 'notify_plugin_change', 'schedule_discord_dispatch',))
+_OWN_EXPORTS = frozenset(('discord_bot_start', 'discord_bot_status', 'discord_bot_stop', 'discord_delivery_load', 'discord_delivery_save', 'discord_is_configured', 'discord_send', 'discord_target', 'dispatch_discord_notifications', 'notify', 'notify_plugin_change', 'schedule_discord_dispatch',))
 __all__ = tuple(_OWN_EXPORTS)
 
 if TYPE_CHECKING:
@@ -21,6 +24,146 @@ EVENTS = ("start", "stop", "restart", "crash", "join", "leave", "backup", "backu
 DISCORD_DELIVERY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discord-delivery.json")
 _discord_state_lock = threading.RLock()
 _discord_worker_lock = threading.Lock()
+_discord_bot_lock = threading.RLock()
+_discord_bot_start_lock = threading.Lock()
+_discord_bot = {
+    "status": "stopped", "error": "", "thread": None, "client": None,
+    "loop": None, "token_hash": "", "generation": 0,
+}
+
+
+def discord_bot_status():
+    with _discord_bot_lock:
+        return {"status": _discord_bot["status"], "error": _discord_bot["error"]}
+
+
+def discord_bot_stop():
+    with _discord_bot_start_lock:
+        with _discord_bot_lock:
+            thread = _discord_bot["thread"]
+            client = _discord_bot["client"]
+            loop = _discord_bot["loop"]
+            running = bool(thread and thread.is_alive())
+            if not running:
+                _discord_bot["status"] = "stopped"
+                _discord_bot["error"] = ""
+                return discord_bot_status()
+            if loop is None:
+                raise ApiError("The Discord bot is still connecting; try again shortly", 409)
+            _discord_bot["status"] = "stopping"
+        try:
+            asyncio.run_coroutine_threadsafe(client.close(), loop).result(timeout=10)
+        except (OSError, RuntimeError, FutureTimeoutError) as e:
+            raise ApiError(f"Could not stop the Discord bot connection: {e}", 500)
+        thread.join(timeout=10)
+        if thread.is_alive():
+            raise ApiError("The Discord bot connection did not stop", 500)
+        with _discord_bot_lock:
+            _discord_bot["status"] = "stopped"
+            _discord_bot["error"] = ""
+        SERVER.add("[panel] Discord bot stopped")
+        return discord_bot_status()
+
+
+def discord_bot_start(token):
+    token = str(token).strip()
+    if not token:
+        raise ApiError("Enter a Discord bot token")
+    try:
+        import discord
+    except ImportError as e:
+        raise ApiError("Discord bot support is not installed. Restart the panel using start.bat or start.sh.", 503) from e
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    with _discord_bot_start_lock:
+        with _discord_bot_lock:
+            old_thread = _discord_bot["thread"]
+            old_client = _discord_bot["client"]
+            old_loop = _discord_bot["loop"]
+            old_generation = _discord_bot["generation"]
+            running = bool(old_thread and old_thread.is_alive())
+            if running and _discord_bot["token_hash"] == token_hash:
+                return discord_bot_status()
+
+        if running:
+            if old_loop is None:
+                raise ApiError("The Discord bot is still connecting; try again shortly", 409)
+            with _discord_bot_lock:
+                if _discord_bot["generation"] == old_generation:
+                    _discord_bot["status"] = "stopping"
+            try:
+                asyncio.run_coroutine_threadsafe(old_client.close(), old_loop).result(timeout=10)
+            except (OSError, RuntimeError, FutureTimeoutError) as e:
+                raise ApiError(f"Could not stop the existing Discord bot connection: {e}", 500)
+            old_thread.join(timeout=10)
+            if old_thread.is_alive():
+                raise ApiError("The existing Discord bot connection did not stop", 500)
+
+        intents = discord.Intents.none()
+        client = discord.Client(intents=intents)
+        with _discord_bot_lock:
+            _discord_bot["generation"] += 1
+            generation = _discord_bot["generation"]
+            _discord_bot.update({
+                "status": "starting", "error": "", "thread": None, "client": client,
+                "loop": None, "token_hash": token_hash,
+            })
+
+        @client.event
+        async def on_ready():
+            with _discord_bot_lock:
+                if _discord_bot["generation"] == generation:
+                    _discord_bot["status"] = "online"
+                    _discord_bot["error"] = ""
+            SERVER.add(f"[panel] Discord bot connected as {client.user}")
+
+        def run():
+            async def connect():
+                with _discord_bot_lock:
+                    if _discord_bot["generation"] == generation:
+                        _discord_bot["loop"] = asyncio.get_running_loop()
+                try:
+                    await client.start(token)
+                except Exception as e:
+                    message = f"Discord bot connection failed: {e}"
+                    stopping = False
+                    with _discord_bot_lock:
+                        if _discord_bot["generation"] == generation:
+                            stopping = _discord_bot["status"] == "stopping"
+                            _discord_bot["status"] = "stopped" if stopping else "error"
+                            _discord_bot["error"] = "" if stopping else message[:500]
+                    if not stopping:
+                        SERVER.add(f"[panel] {message}")
+                else:
+                    with _discord_bot_lock:
+                        if _discord_bot["generation"] == generation:
+                            _discord_bot["status"] = "stopped"
+                finally:
+                    await client.close()
+
+            try:
+                asyncio.run(connect())
+            except Exception as e:
+                message = f"Discord bot connection failed: {e}"
+                with _discord_bot_lock:
+                    if _discord_bot["generation"] == generation:
+                        _discord_bot["status"] = "error"
+                        _discord_bot["error"] = message[:500]
+                SERVER.add(f"[panel] {message}")
+
+        thread = threading.Thread(target=run, name="discord-bot", daemon=True)
+        with _discord_bot_lock:
+            _discord_bot["thread"] = thread
+        try:
+            thread.start()
+        except RuntimeError as e:
+            with _discord_bot_lock:
+                if _discord_bot["generation"] == generation:
+                    _discord_bot["status"] = "error"
+                    _discord_bot["error"] = f"Could not start Discord bot: {e}"
+            raise ApiError(f"Could not start Discord bot: {e}", 500)
+        SERVER.add("[panel] Starting Discord bot connection")
+        return discord_bot_status()
 
 
 def discord_delivery_load():

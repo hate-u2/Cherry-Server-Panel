@@ -9,6 +9,15 @@ if errorlevel 1 (
   exit /b 1
 )
 python -c "import psutil" >nul 2>nul || python -m pip install --quiet psutil
+python -c "import discord" >nul 2>nul
+if errorlevel 1 (
+  python -m pip install --quiet discord.py
+  if errorlevel 1 (
+    echo Could not install Discord bot support.
+    pause
+    exit /b 1
+  )
+)
 python panel.py
 echo.
 echo The panel has stopped.

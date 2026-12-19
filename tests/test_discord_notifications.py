@@ -1,5 +1,9 @@
+import asyncio
 import os
+import sys
 import tempfile
+import time
+import types
 import unittest
 from unittest import mock
 
@@ -7,6 +11,74 @@ import panel
 
 
 class DiscordNotificationTests(unittest.TestCase):
+    def test_save_and_start_persists_token_without_channel_or_server(self):
+        config = {}
+        token = "t" * 50
+
+        def save_config(value):
+            config.update(value)
+
+        def start_bot(value):
+            self.assertEqual(config["discord_token"], value)
+            return {"status": "starting", "error": ""}
+
+        with mock.patch.object(panel, "load_cfg", return_value=config), \
+             mock.patch.object(panel, "save_cfg", side_effect=save_config), \
+             mock.patch.object(panel, "discord_bot_start", side_effect=start_bot):
+            result = panel.discord_start(None, {}, {"token": token})
+
+        self.assertEqual(config["discord_token"], token)
+        self.assertEqual(result["bot"]["status"], "starting")
+
+    def test_save_and_start_uses_saved_token_when_input_is_blank(self):
+        config = dict(panel.DEFAULTS, discord_token="t" * 50)
+        with mock.patch.object(panel, "load_cfg", return_value=config), \
+             mock.patch.object(panel, "discord_bot_start", return_value={"status": "online", "error": ""}) as start:
+            result = panel.discord_start(None, {}, {"token": ""})
+        start.assert_called_once_with(config["discord_token"])
+        self.assertEqual(result["bot"]["status"], "online")
+
+    def test_hosted_bot_connects_and_reports_online_status(self):
+        clients = []
+
+        class FakeClient:
+            def __init__(self, intents):
+                self.user = "test bot"
+                self.intents = intents
+                self.stopped = None
+                clients.append(self)
+
+            def event(self, callback):
+                setattr(self, callback.__name__, callback)
+                return callback
+
+            async def start(self, token):
+                self.stopped = asyncio.Event()
+                await self.on_ready()
+                await self.stopped.wait()
+
+            async def close(self):
+                if self.stopped:
+                    self.stopped.set()
+
+        fake_discord = types.SimpleNamespace(
+            Client=FakeClient, Intents=types.SimpleNamespace(none=lambda: object()),
+        )
+        with mock.patch.dict(sys.modules, {"discord": fake_discord}):
+            try:
+                status = panel.discord_bot_start("t" * 50)
+                deadline = time.time() + 2
+                while time.time() < deadline and panel.discord_bot_status()["status"] != "online":
+                    time.sleep(0.01)
+                self.assertIn(status["status"], ("starting", "online"))
+                self.assertEqual(panel.discord_bot_status()["status"], "online")
+                self.assertEqual(len(clients), 1)
+                self.assertIsNotNone(clients[0].intents)
+            finally:
+                bot = panel.discord_integration._discord_bot
+                if bot["thread"] and bot["thread"].is_alive() and bot["loop"]:
+                    self.assertEqual(panel.discord_bot_stop()["status"], "stopped")
+
     def test_notifications_are_persisted_and_deduplicated(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "discord-delivery.json")

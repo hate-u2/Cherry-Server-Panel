@@ -779,6 +779,9 @@ from discord_integration import (
     DISCORD_DELIVERY_PATH,
     _discord_state_lock,
     _discord_worker_lock,
+    discord_bot_start,
+    discord_bot_status,
+    discord_bot_stop,
     discord_delivery_load,
     discord_delivery_save,
     discord_target,
@@ -4059,6 +4062,7 @@ def discord_get(h, q, b):
             "performance_tps_threshold": c.get("discord_performance_tps_threshold", 18),
             "performance_mspt_threshold": c.get("discord_performance_mspt_threshold", 50),
             "performance_cooldown": c.get("discord_performance_cooldown", 900),
+            "bot": discord_bot_status(),
             "delivery": {"pending": len(delivery["pending"]), "failed": delivery["failed"][:20]}}
 
 
@@ -4130,7 +4134,31 @@ def discord_save(h, q, b):
         c["discord_performance_cooldown"] = cooldown
         c["discord_events_version"] = 3
         save_cfg(c)
+    if b.get("clear"):
+        discord_bot_stop()
     return {"ok": True}
+
+
+@route("POST", "/api/discord/start")
+def discord_start(h, q, b):
+    token = str(b.get("token", "")).strip()
+    with _cfg_lock:
+        c = load_cfg()
+        if token:
+            if not re.fullmatch(r"[\w\-.]{40,}", token):
+                raise ApiError("That bot token doesn't look right")
+            c["discord_token"] = token
+            save_cfg(c)
+        else:
+            token = c.get("discord_token", "")
+    if not token:
+        raise ApiError("Enter a Discord bot token")
+    return {"ok": True, "bot": discord_bot_start(token)}
+
+
+@route("GET", "/api/discord/status")
+def discord_status(h, q, b):
+    return discord_bot_status()
 
 
 @route("POST", "/api/discord/test")

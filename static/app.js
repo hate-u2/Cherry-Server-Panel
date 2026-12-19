@@ -535,6 +535,12 @@ VIEWS.security = el => {
 };
 
 VIEWS.discord = el => {
+  function renderBotStatus(bot) {
+    const status = $("#discordBotStatus");
+    if (!status) return;
+    const labels = { stopped: "Stopped", starting: "Starting…", stopping: "Stopping…", online: "Online", error: "Error" };
+    status.textContent = `Hosted bot: ${labels[bot.status] || "Unknown"}${bot.error ? ` — ${bot.error}` : ""}`;
+  }
   async function load() {
     const d = await api("/api/discord"), saved = v => v ? "saved, leave empty to keep" : "";
     const eventNames = {
@@ -546,7 +552,8 @@ VIEWS.discord = el => {
     el.innerHTML = `<div class="page-h"><h1>Discord notifications</h1></div><div class="card">
       <label class="f"><span>Webhook URL (easiest)</span><input type="password" id="dw" placeholder="${saved(d.webhook_set)}" autocomplete="off"></label>
       <p class="muted sm" style="margin-bottom:12px">Or use your own bot instead of a webhook:</p>
-      <label class="f"><span>Bot token</span><input type="password" id="dt" placeholder="${saved(d.token_set)}" autocomplete="off"></label>
+      <div class="f"><span>Bot token</span><div class="row"><input type="password" id="dt" placeholder="${saved(d.token_set)}" autocomplete="off" style="flex:1"><button class="btn primary" id="discordStart">Save &amp; Start</button></div></div>
+      <p class="muted sm" id="discordBotStatus"></p>
       <label class="f"><span>Channel ID</span><input type="text" id="dc" value="${esc(d.channel)}"></label>
       <h2 style="margin:18px 0 10px">Plugin changelog destination (optional)</h2>
       <p class="muted sm" style="margin-bottom:12px">The changelog webhook selects its own destination. The channel ID is used only with a bot token.</p>
@@ -574,11 +581,22 @@ VIEWS.discord = el => {
       <p class="muted sm">Delivery queue: ${d.delivery.pending} pending · ${d.delivery.failed.length} exhausted retries. Failed messages can be retried below.</p>
       ${d.delivery.failed.length ? `<div style="margin-top:10px">${d.delivery.failed.map(f => `<div class="kv"><span>${esc(eventNames[f.event] || f.event)} · ${esc(fmtDate(f.failed))}<br><span class="muted sm">${esc(f.error || "Delivery failed")}</span></span><button class="ghost sm" data-retry="${esc(f.key)}">Retry</button></div>`).join("")}</div>` : ""}
       </div>`;
+    renderBotStatus(d.bot);
   }
   el.onclick = async e => {
     const button = e.target.closest("button"), id = button && button.id;
     try {
       if (button && button.dataset.retry) { await post("/api/discord/retry", { key: button.dataset.retry }); toast("Retry queued", "ok"); load(); return; }
+      if (id === "discordStart") {
+        button.disabled = true; button.textContent = "Starting…";
+        try {
+          const result = await post("/api/discord/start", { token: $("#dt").value });
+          $("#dt").value = "";
+          renderBotStatus(result.bot);
+          toast(result.bot.status === "online" ? "Discord bot is online" : "Discord bot is starting", "ok");
+        } finally { button.disabled = false; button.textContent = "Save & Start"; }
+        return;
+      }
       if (id === "ds" || id === "dr") {
         const clear = id === "dr";
         const eventChannels = Object.fromEntries($$("[data-event-channel]", el).map(input => [input.dataset.eventChannel, input.value.trim()]));
@@ -599,6 +617,11 @@ VIEWS.discord = el => {
     } catch (err) { toast(err.message, "err"); }
   };
   load();
+  const statusTimer = setInterval(async () => {
+    try { renderBotStatus(await api("/api/discord/status")); }
+    catch (err) { renderBotStatus({ status: "error", error: err.message }); }
+  }, 3000);
+  return { destroy: () => clearInterval(statusTimer) };
 };
 
 /* petals + theme */

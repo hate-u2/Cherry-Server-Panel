@@ -610,6 +610,22 @@ def should_queue(mode):
     return mode == "queue" or (SERVER.running() and mode != "now" and load_cfg()["queue_mode"])
 
 
+def _queue_jar(typ, src, name, ident, olds, meta, title, new_version, old_version):
+    queue_drop(typ, olds + [name], ident)
+    eid = uuid.uuid4().hex[:12]
+    rel = f"{typ}/{eid}/{name}"
+    dest = os.path.join(queue_root(), rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    os.replace(src, dest)
+    q = queue_load()
+    q.append({"id": eid, "type": typ, "name": name, "file": rel, "ident": ident,
+              "replaces": olds, "meta": meta, "title": title, "new_version": new_version,
+              "old_version": old_version, "added": int(time.time())})
+    queue_save(q)
+    SERVER.add(f"[panel] Queued for the next restart: {name}")
+    return True
+
+
 def commit_jar(typ, src, name, replaces=(), meta=None, mode=""):
     """Install a freshly downloaded or uploaded jar now, or hold it for the next restart. Returns True if queued."""
     with SERVER.lock:  # the server cannot start while we are deciding
@@ -630,20 +646,14 @@ def commit_jar(typ, src, name, replaces=(), meta=None, mode=""):
                 if existing:
                     backup_plugin_before_update(os.path.join(type_dir(typ), existing["name"]), existing["name"], title)
         if typ in QUEUE_TYPES and olds and should_queue(mode):
-            queue_drop(typ, olds + [name], ident)
-            eid = uuid.uuid4().hex[:12]
-            rel = f"{typ}/{eid}/{name}"
-            dest = os.path.join(queue_root(), rel)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            os.replace(src, dest)
-            q = queue_load()
-            q.append({"id": eid, "type": typ, "name": name, "file": rel, "ident": ident,
-                      "replaces": olds, "meta": meta, "title": title, "new_version": new_version,
-                      "old_version": old_version, "added": int(time.time())})
-            queue_save(q)
-            SERVER.add(f"[panel] Queued for the next restart: {name}")
-            return True
-        swap_jar(typ, src, name, olds, meta)
+            return _queue_jar(typ, src, name, ident, olds, meta, title, new_version, old_version)
+        try:
+            swap_jar(typ, src, name, olds, meta)
+        except ApiError as e:
+            if (typ not in QUEUE_TYPES or not olds or e.code != 409 or mode == "now" or
+                    not load_cfg()["queue_mode"]):
+                raise
+            return _queue_jar(typ, src, name, ident, olds, meta, title, new_version, old_version)
         queue_drop(typ, olds + [name], ident)
         if typ == "plugin":
             notify_plugin_change(not olds, title, old_version, new_version)

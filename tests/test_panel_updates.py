@@ -20,6 +20,60 @@ class PluginUpdateTests(unittest.TestCase):
             self.assertTrue(panel.should_queue("queue"))
             self.assertFalse(panel.should_queue(""))
 
+    def test_locked_plugin_falls_back_to_queue_when_queue_mode_is_enabled(self):
+        with tempfile.TemporaryDirectory() as root:
+            plugins = os.path.join(root, "plugins")
+            queue = os.path.join(root, panel.QUEUE_DIR)
+            os.makedirs(plugins)
+            installed = os.path.join(plugins, "sample.jar")
+            incoming = os.path.join(root, "incoming.jar")
+
+            def make_jar(path, version):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("plugin.yml", f"name: Sample\nversion: {version}\n")
+
+            make_jar(installed, "1.0")
+            make_jar(incoming, "2.0")
+            with mock.patch.object(panel, "type_dir", return_value=plugins), \
+                 mock.patch.object(panel, "queue_root", return_value=queue), \
+                 mock.patch.object(panel.SERVER, "running", return_value=False), \
+                 mock.patch.object(panel, "load_cfg", return_value={"queue_mode": True}), \
+                 mock.patch.object(panel, "reg_load", return_value={"plugin": {}}), \
+                 mock.patch.object(panel, "reg_save"), \
+                 mock.patch.object(panel, "mr_files", return_value=[]), \
+                 mock.patch.object(panel, "swap_jar", side_effect=panel.ApiError("file in use", 409)):
+                queued = panel.commit_jar("plugin", incoming, "sample.jar", ["sample.jar"])
+                self.assertEqual(len(panel.queue_load()), 1)
+                queued_file = panel.queue_load()[0]["file"]
+                self.assertTrue(os.path.isfile(os.path.join(queue, queued_file)))
+            self.assertTrue(queued)
+            self.assertFalse(os.path.exists(incoming))
+
+    def test_explicit_now_does_not_fall_back_to_queue_on_locked_plugin(self):
+        with tempfile.TemporaryDirectory() as root:
+            plugins = os.path.join(root, "plugins")
+            os.makedirs(plugins)
+            installed = os.path.join(plugins, "sample.jar")
+            incoming = os.path.join(root, "incoming.jar")
+
+            def make_jar(path, version):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("plugin.yml", f"name: Sample\nversion: {version}\n")
+
+            make_jar(installed, "1.0")
+            make_jar(incoming, "2.0")
+            with mock.patch.object(panel, "type_dir", return_value=plugins), \
+                 mock.patch.object(panel, "queue_root", return_value=os.path.join(root, panel.QUEUE_DIR)), \
+                 mock.patch.object(panel.SERVER, "running", return_value=False), \
+                 mock.patch.object(panel, "load_cfg", return_value={"queue_mode": True}), \
+                 mock.patch.object(panel, "reg_load", return_value={"plugin": {}}), \
+                 mock.patch.object(panel, "reg_save"), \
+                 mock.patch.object(panel, "mr_files", return_value=[]), \
+                 mock.patch.object(panel, "swap_jar", side_effect=panel.ApiError("file in use", 409)):
+                with self.assertRaises(panel.ApiError):
+                    panel.commit_jar("plugin", incoming, "sample.jar", ["sample.jar"], mode="now")
+                self.assertEqual(panel.queue_load(), [])
+
     def test_swap_records_previous_jar_and_rollback_restores_it(self):
         with tempfile.TemporaryDirectory() as root:
             server = os.path.join(root, "server")
