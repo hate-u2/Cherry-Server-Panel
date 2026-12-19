@@ -1,4 +1,5 @@
 # Cherry Server Panel
+## Assisted With Claude
 
 A self-hosted Minecraft server panel.
 
