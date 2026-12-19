@@ -86,6 +86,11 @@ label.chk{display:flex;align-items:center;gap:10px;margin-bottom:10px;cursor:poi
 .big{font-size:26px;font-weight:600;letter-spacing:-.01em}
 .bar{height:7px;border-radius:5px;background:var(--bg);overflow:hidden;margin:6px 0 12px}
 .bar>i{display:block;height:100%;background:var(--accent);border-radius:5px;transition:width .5s}
+.metric-graph{padding:4px 0 8px}
+.metric-graph svg{width:100%;height:44px;overflow:visible}
+.metric-graph polyline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+.backup-file-list{flex:1;min-height:0;overflow:auto;margin-top:8px}
+.backup-actions{display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap;max-width:400px;margin-left:auto}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
 .kv:last-child{border:0}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
@@ -162,6 +167,17 @@ tr:hover td.act .ghost{opacity:1}
 .dlg h2{font-size:16px;margin-bottom:10px}
 .dlg .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
 .editor{flex:1;min-height:0;width:100%;resize:none;line-height:1.5;tab-size:2;white-space:pre}
+.config-editor{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:9px}
+.config-editor pre,.config-editor textarea{position:absolute;inset:0;margin:0;padding:12px;border:0;border-radius:0;font:13px/1.5 var(--mono);tab-size:2;white-space:pre;overflow:auto}
+.config-editor pre{pointer-events:none;color:var(--text)}
+.config-editor textarea{background:transparent;color:transparent;caret-color:var(--text);resize:none;outline:0;text-shadow:none}
+.config-editor textarea::selection{background:color-mix(in srgb,var(--accent) 45%,transparent);color:transparent}
+.syntax-key{color:var(--accent)}
+.syntax-string{color:var(--ok)}
+.syntax-value{color:var(--warn)}
+.syntax-comment{color:var(--muted);font-style:italic}
+.syntax-punct{color:var(--muted)}
+.category-input{min-width:105px;max-width:145px;padding:5px 7px!important;font-size:12px!important}
 .toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:80;max-width:min(380px,90vw)}
 .toast{background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:10px 14px;animation:in .2s}
 .toast.err{border-left-color:var(--bad)}
@@ -192,6 +208,8 @@ tr:hover td.act .ghost{opacity:1}
   .tasks{left:12px}
   .view{padding:16px}
   .top{padding:12px 16px}
+  .top-tools{width:100%;margin-left:0}
+  .global-search{width:auto;flex:1}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
@@ -244,9 +262,32 @@ html.no-petals #petals{display:none}
 @media(prefers-reduced-motion:reduce){#petals{display:none}}
 @media(max-width:860px){.side-tools{display:none}.side::after{display:none}}
 
-/* roles: hide what the server would refuse anyway */
-body[data-role=viewer] #power,body[data-role=moderator] [data-p=kill],body[data-role=moderator] #cf,body[data-role=moderator] .quick{display:none}
-body:not([data-role=owner]) :is([data-a=eula],[data-a=cmd],[data-a=backup],a[href="#schedule"],a[href="#settings"],a[href="#files"]){display:none}
+/* permissions mirror the server-side route checks */
+body:not([data-permissions~="server_power"]) #power{display:none}
+body:not([data-permissions~="console_command"]) :is(#cf,.quick,[data-a=cmd]){display:none}
+body:not([data-permissions~="server_power"]) [data-a=eula]{display:none}
+body:not([data-permissions~="backups"]) [data-a=backup]{display:none}
+body:not([data-permissions~="settings"]) :is(a[href="#schedule"],a[href="#settings"]){display:none}
+body:not([data-permissions~="files"]) a[href="#files"]{display:none}
+body:not([data-role="owner"]) [data-p="kill"]{display:none}
+
+.top-tools{display:flex;align-items:center;gap:8px;margin-left:auto}
+.global-search{position:relative;width:min(280px,30vw)}
+.global-search input{padding:7px 10px}
+.global-results,.notification-panel{position:absolute;top:calc(100% + 8px);right:0;width:min(420px,90vw);max-height:65vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 35px var(--scrim);z-index:40}
+.global-results a{display:block;padding:9px 12px;color:var(--text);text-decoration:none;border-bottom:1px solid var(--line)}
+.global-results a:hover{background:var(--panel2)}
+.global-results a span,.notification-item span{display:block;color:var(--muted);font-size:12px}
+.global-results p{padding:12px}
+.notification-wrap{position:relative}
+.notification-count{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:20px;margin-left:4px;padding:0 4px;background:var(--bad);color:#fff;font-size:11px}
+.notification-panel{width:min(440px,90vw);padding:10px 14px}
+.notification-head{display:flex;justify-content:space-between;align-items:center;padding:4px 0 8px}
+.notification-item{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.widget-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:10px 0}
+.activity-entry{padding:7px 0;border-bottom:1px solid var(--line)}
+.activity-entry:last-child{border:0}
+.security-code{padding:10px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;background:var(--bg)}
 
 /* file pickers and colour swatches that follow the theme (no browser-language text) */
 .filebtn{position:relative;overflow:hidden}

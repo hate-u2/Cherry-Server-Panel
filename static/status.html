@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Server Status</title>
+<style>
+:root{font:16px/1.5 system-ui,sans-serif;color:#302832;background:#fff7fb}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
+main{width:min(100%,520px);padding:28px;border:1px solid #ead8e1;border-radius:18px;background:#fff;box-shadow:0 12px 40px #55223b12}
+h1{margin:0 0 20px;font-size:1.6rem}
+.state{display:flex;align-items:center;gap:12px;padding:16px;border-radius:12px;background:#f4f1f3}
+.dot{width:12px;height:12px;border-radius:50%;background:#888}
+.online .dot{background:#218858}.offline .dot{background:#bd4658}.starting .dot{background:#c78a1c}
+.state-name{font-weight:700;text-transform:capitalize}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px}
+.item{padding:14px;border:1px solid #ead8e1;border-radius:12px}
+.label{display:block;color:#716671;font-size:.84rem}
+.value{font-weight:650}
+footer{margin-top:20px;color:#716671;font-size:.8rem}
+@media(prefers-color-scheme:dark){:root{color:#f4eaf0;background:#211b22}.state{background:#352d36}.item,main{background:#2b242d;border-color:#514450}.label,footer{color:#c4b5c0}}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name">Server status</h1>
+  <section id="state" class="state" aria-live="polite"><span class="dot"></span><span id="stateName" class="state-name">Loading…</span></section>
+  <div class="grid">
+    <div class="item"><span class="label">Players online</span><span id="players" class="value">—</span></div>
+    <div class="item"><span class="label">Minecraft version</span><span id="version" class="value">—</span></div>
+    <div class="item"><span class="label">Uptime</span><span id="uptime" class="value">—</span></div>
+    <div class="item"><span class="label">Maintenance</span><span id="maintenance" class="value">—</span></div>
+  </div>
+  <footer id="updated">Updating…</footer>
+</main>
+<script src="/status.js"></script>
+</body>
+</html>

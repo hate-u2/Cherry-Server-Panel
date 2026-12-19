@@ -1,0 +1,33 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Local panel configuration and state
+/panel_config.json
+/panel_custom.json
+/panel_servers.json
+/panel_jobs.json
+/panel_tasks.json
+/panel_installed.json
+/panel_audit.json
+/discord-delivery.json
+/panel_update.json
+/panel.log*
+
+# Minecraft server data and local backups
+/server/
+/servers/
+/backups/
+/panel-backups/
+/discord_integration.zip
+
+# Local credentials and temporary files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.tmp
+*.part
+*.uploading

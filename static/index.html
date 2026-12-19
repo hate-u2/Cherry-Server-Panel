@@ -33,6 +33,11 @@
         <button class="btn" data-p="stop">Stop</button>
         <button class="btn danger-ghost" data-p="kill" title="Force-kill the process">Kill</button>
       </div>
+      <div class="top-tools">
+        <div class="global-search"><input type="search" id="globalSearch" placeholder="Search panel…" aria-label="Search panel"><div id="globalResults" class="global-results" hidden></div></div>
+        <span id="adminPresence" class="muted sm" hidden></span>
+        <div class="notification-wrap"><button class="btn" id="notificationButton" aria-expanded="false">Activity <span id="notificationCount" class="notification-count" hidden></span></button><div id="notificationPanel" class="notification-panel" hidden></div></div>
+      </div>
     </header>
     <div id="view" class="view"></div>
   </main>
