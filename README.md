@@ -1,5 +1,5 @@
 # Cherry Server Panel
-## Assisted With Claude
+## Code Contains A Majority Of AI
 
 A self-hosted Minecraft server panel.
 
