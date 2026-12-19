@@ -18,7 +18,39 @@ def bind_runtime(namespace, preserve=None):
 BACKUP_LOCK = threading.Lock()
 BACKUP_TYPES = ("full", "world", "config")
 BACKUP_SKIP = ("logs", "cache", "crash-reports", "update-queue", ".cherry-server.lock")
+# Files the running Minecraft server keeps exclusively locked (Windows raises "Permission denied"
+# when anything else tries to read them). They hold no data worth backing up.
+BACKUP_SKIP_FILES = frozenset(("session.lock",))
+
+
+def _backup_skip(directory):
+    """Root-level names to leave out, including the backup folder itself when it lives inside the server folder."""
+    skip = set(BACKUP_SKIP)
+    try:
+        backup_dir = os.path.realpath(BACKUP_DIR)
+        root = os.path.realpath(directory)
+        if os.path.normcase(os.path.dirname(backup_dir)) == os.path.normcase(root):
+            skip.add(os.path.basename(backup_dir))
+    except (OSError, ValueError):
+        pass
+    return tuple(skip)
 CONFIG_EXTENSIONS = {".cfg", ".conf", ".ini", ".json", ".properties", ".toml", ".txt", ".yml", ".yaml"}
+
+
+def _backup_iter_files(root, skip=()):
+    def inaccessible(error):
+        path = error.filename or root
+        raise ApiError(f"Could not access server folder '{path}' while preparing the backup: {error}") from error
+
+    for directory, dirs, files in os.walk(root, onerror=inaccessible):
+        if os.path.normcase(directory) == os.path.normcase(root) and skip:
+            dirs[:] = [name for name in dirs if name not in skip]
+        for name in files:
+            if os.path.normcase(directory) == os.path.normcase(root) and name in skip:
+                continue
+            if name in BACKUP_SKIP_FILES:
+                continue
+            yield os.path.join(directory, name)
 
 
 def backup_world_dirs(directory):
@@ -38,12 +70,12 @@ def backup_world_dirs(directory):
 def backup_files(directory, backup_type="full"):
     if backup_type not in BACKUP_TYPES:
         raise ApiError("Choose a full, world-only or configuration-only backup")
-    all_files = list(iter_files(directory, skip=BACKUP_SKIP))
+    all_files = list(_backup_iter_files(directory, skip=_backup_skip(directory)))
     if backup_type == "full":
         return all_files
     worlds = backup_world_dirs(directory)
     if backup_type == "world":
-        files = [path for root in worlds for path in iter_files(root)]
+        files = [path for root in worlds for path in _backup_iter_files(root)]
         if not files:
             raise ApiError("No world folders were found; check the level-name in server.properties")
         return files
@@ -100,7 +132,10 @@ def make_backup(label="manual", job=None, backup_type="full"):
         d = server_dir()
         if not os.path.isdir(d):
             raise ApiError("The server folder does not exist yet")
-        os.makedirs(BACKUP_DIR, exist_ok=True)
+        try:
+            os.makedirs(BACKUP_DIR, exist_ok=True)
+        except OSError as e:
+            raise ApiError(f"Could not create backup folder '{BACKUP_DIR}': {e}") from e
         if SERVER.running() and backup_type in ("full", "world"):
             mark = SERVER.seq
             try:
@@ -119,17 +154,43 @@ def make_backup(label="manual", job=None, backup_type="full"):
         tmp = os.path.join(BACKUP_DIR, name + ".part")
         method = zipfile.ZIP_DEFLATED if cfg.get("backup_compression", True) else zipfile.ZIP_STORED
         level = int(cfg.get("backup_compression_level", 6))
-        with zipfile.ZipFile(tmp, "w", method, compresslevel=level if method == zipfile.ZIP_DEFLATED else None) as zf:
-            for i, fp in enumerate(files):
-                zf.write(fp, os.path.relpath(fp, d))
-                if job is not None and i % 25 == 0:
-                    job["progress"] = i / max(len(files), 1)
-            zf.comment = json.dumps({"version": 1, "type": backup_type, "label": label,
-                                     "created": int(time.time()), "file_count": len(files),
-                                     "verified": True}).encode("utf-8")
-        verify_backup(tmp, job)
-        os.replace(tmp, os.path.join(BACKUP_DIR, name))
-        keep = int(cfg["backup_keep"])
+        try:
+            with zipfile.ZipFile(tmp, "w", method, compresslevel=level if method == zipfile.ZIP_DEFLATED else None) as zf:
+                for i, fp in enumerate(files):
+                    try:
+                        zf.write(fp, os.path.relpath(fp, d))
+                    except OSError as e:
+                        error_path = os.path.normcase(os.path.abspath(e.filename)) if e.filename else ""
+                        source_path = os.path.normcase(os.path.abspath(fp))
+                        if error_path == source_path:
+                            message = f"Could not read server file '{fp}' while creating the backup: {e}"
+                            if isinstance(e, PermissionError):
+                                message += (" The file is locked by another program or owned by a different user. "
+                                            "Run the panel as the same user that owns the server files, or fix the file's permissions.")
+                        else:
+                            message = f"Could not add server file '{fp}' to backup archive '{tmp}': {e}"
+                        raise ApiError(message) from e
+                    if job is not None and i % 25 == 0:
+                        job["progress"] = i / max(len(files), 1)
+                zf.comment = json.dumps({"version": 1, "type": backup_type, "label": label,
+                                         "created": int(time.time()), "file_count": len(files),
+                                         "verified": True}).encode("utf-8")
+        except PermissionError as e:
+            raise ApiError(
+                f"Permission denied writing backup archive '{tmp}'. Check write access to '{BACKUP_DIR}'."
+            ) from e
+        except OSError as e:
+            raise ApiError(f"Could not write backup archive '{tmp}': {e}") from e
+        try:
+            verify_backup(tmp, job)
+        except OSError as e:
+            raise ApiError(f"Could not verify backup archive '{tmp}': {e}") from e
+        target = os.path.join(BACKUP_DIR, name)
+        try:
+            os.replace(tmp, target)
+        except OSError as e:
+            raise ApiError(f"Could not finalize backup at '{target}': {e}") from e
+        keep = max(1, int(cfg.get("backup_keep", 7) or 7))
         auto = [b for b in list_backups()
                 if re.search(r"-(auto|restart|task)-(full|world|config)-", b["name"]) or
                 re.search(r"-(auto|restart|task)\.zip$", b["name"])]

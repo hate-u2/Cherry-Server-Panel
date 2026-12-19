@@ -11,6 +11,34 @@ import panel
 
 
 class AutomationSchedulerTests(unittest.TestCase):
+    def test_auto_plugin_lock_is_released_when_state_save_or_job_start_fails(self):
+        settings = dict(panel.DEFAULTS)
+        for failing_call in ("save_cfg", "run_job"):
+            with self.subTest(failing_call=failing_call):
+                self.assertFalse(panel._AUTO_UPDATE_LOCK.locked())
+                patches = [
+                    mock.patch.object(panel, "load_cfg", return_value=dict(panel.DEFAULTS)),
+                    mock.patch.object(panel, "save_cfg"),
+                    mock.patch.object(panel, "run_job"),
+                ]
+                with patches[0], patches[1] as save_cfg, patches[2] as run_job:
+                    if failing_call == "save_cfg":
+                        save_cfg.side_effect = OSError("state file is read-only")
+                    else:
+                        run_job.side_effect = panel.ApiError("job state could not be saved", 500)
+                    with self.assertRaises((OSError, panel.ApiError)):
+                        panel.launch_auto_plugin_check(settings)
+                self.assertFalse(panel._AUTO_UPDATE_LOCK.locked())
+
+    def test_auto_plugin_lock_remains_owned_by_a_successfully_started_job(self):
+        settings = dict(panel.DEFAULTS)
+        with mock.patch.object(panel, "load_cfg", return_value=dict(panel.DEFAULTS)), \
+             mock.patch.object(panel, "save_cfg"), \
+             mock.patch.object(panel, "run_job"):
+            self.assertTrue(panel.launch_auto_plugin_check(settings))
+        self.assertTrue(panel._AUTO_UPDATE_LOCK.locked())
+        panel._AUTO_UPDATE_LOCK.release()
+
     def test_due_task_runs_and_persists_execution_history(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "tasks.json")

@@ -7,6 +7,19 @@ const enc = encodeURIComponent;
 const S = { st: null, cfg: null, view: "", obj: null, uploads: [], jobsRun: [], fast: 0, filesPath: "",
   csrf: "", permissions: [], dashboardWidgets: [], dateFormat: "locale" };
 
+/* navigator.clipboard is unavailable on plain http://ip:port pages, so fall back to execCommand */
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return; } catch (e) { /* fall through */ }
+  }
+  const t = document.createElement("textarea");
+  t.value = text; t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;top:-1000px;opacity:0";
+  document.body.appendChild(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { /* ignore */ }
+  t.remove();
+  if (!ok) throw new Error("Could not copy. Select the address and copy it manually.");
+}
 async function api(path, o = {}) {
   const opt = { method: "GET", headers: {} };
   if (S.csrf) opt.headers["X-CSRF-Token"] = S.csrf;
@@ -944,7 +957,7 @@ VIEWS.overview = el => {
     const b = e.target.closest("[data-a]"); if (!b) return;
     try {
       if (b.dataset.a === "eula") { await eulaFlow(); }
-      if (b.dataset.a === "copy") { await navigator.clipboard.writeText(b.dataset.v); toast("Address copied", "ok"); }
+      if (b.dataset.a === "copy") { await copyText(b.dataset.v); toast("Address copied", "ok"); }
       if (b.dataset.a === "cmd") { await post("/api/command", { command: b.dataset.v }); toast("Sent: " + b.dataset.v, "ok"); }
       if (b.dataset.a === "backup") { await post("/api/backups/create"); fastPoll(); }
     } catch (err) { toast(err.message, "err"); }

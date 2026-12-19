@@ -2,7 +2,7 @@
 import threading
 from typing import TYPE_CHECKING
 
-_OWN_EXPORTS = frozenset(('execute_panel_task', 'finish_scheduled_task', 'launch_scheduled_task', 'restart_sequence', 'run_scheduled_tasks', 'scheduler', 'task_next_window', 'task_rule_matches', 'task_store_load', 'task_store_save',))
+_OWN_EXPORTS = frozenset(('execute_panel_task', 'finish_scheduled_task', 'launch_auto_plugin_check', 'launch_scheduled_task', 'restart_sequence', 'run_scheduled_tasks', 'scheduler', 'task_next_window', 'task_rule_matches', 'task_store_load', 'task_store_save',))
 __all__ = tuple(_OWN_EXPORTS)
 
 if TYPE_CHECKING:
@@ -211,6 +211,24 @@ def run_scheduled_tasks(now=None):
         launch_scheduled_task(task)
 
 
+def launch_auto_plugin_check(settings):
+    if not _AUTO_UPDATE_LOCK.acquire(blocking=False):
+        return False
+    scheduled = False
+    try:
+        with _cfg_lock:
+            fresh = load_cfg()
+            fresh["plugin_update_last_check"] = int(time.time())
+            save_cfg(fresh)
+        run_job("Automatic plugin update check",
+                lambda job, current_settings=dict(settings): auto_plugin_check(job, current_settings))
+        scheduled = True
+        return True
+    finally:
+        if not scheduled:
+            _AUTO_UPDATE_LOCK.release()
+
+
 def restart_sequence(target, c):
     if not SERVER.running():
         return
@@ -261,12 +279,7 @@ def scheduler():
                             save_cfg(fresh)
                     c = load_cfg()
             if c.get("plugin_auto_check", True) and time.time() - int(c.get("plugin_update_last_check", 0)) >= interval:
-                if _AUTO_UPDATE_LOCK.acquire(blocking=False):
-                    with _cfg_lock:
-                        fresh = load_cfg()
-                        fresh["plugin_update_last_check"] = int(time.time())
-                        save_cfg(fresh)
-                    run_job("Automatic plugin update check", lambda j, settings=dict(c): auto_plugin_check(j, settings))
+                launch_auto_plugin_check(c)
             warn = 300 if c["restart_warn"] else 0
             for t in c["restart_times"]:
                 h, m = map(int, t.split(":"))

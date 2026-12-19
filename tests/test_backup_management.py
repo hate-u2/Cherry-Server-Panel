@@ -67,6 +67,65 @@ class BackupManagementTests(unittest.TestCase):
             self.assertEqual(metadata["type"], "config")
             self.assertTrue(metadata["verified"])
 
+    def test_backup_permission_error_identifies_the_inaccessible_server_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            server = os.path.join(root, "server")
+            backups = os.path.join(root, "backups")
+            os.makedirs(server)
+            source = os.path.join(server, "server.properties")
+            with open(source, "w", encoding="utf-8") as f:
+                f.write("motd=test")
+            cfg = dict(panel.DEFAULTS)
+            with mock.patch.object(panel, "server_dir", return_value=server), \
+                 mock.patch.object(panel, "BACKUP_DIR", backups), \
+                 mock.patch.object(panel, "load_cfg", return_value=cfg), \
+                 mock.patch.object(panel.SERVER, "running", return_value=False), \
+                 mock.patch.object(panel.zipfile.ZipFile, "write",
+                                   side_effect=PermissionError(13, "Permission denied", source)), \
+                 mock.patch.object(panel, "notify") as notify:
+                with self.assertRaises(panel.ApiError) as error:
+                    panel.make_backup("manual", backup_type="config")
+
+        self.assertIn(source, str(error.exception))
+        self.assertIn("Could not read server file", str(error.exception))
+        self.assertIn(source, notify.call_args.args[1])
+
+    def test_backup_archive_permission_error_identifies_destination(self):
+        with tempfile.TemporaryDirectory() as root:
+            server = os.path.join(root, "server")
+            backups = os.path.join(root, "backups")
+            os.makedirs(server)
+            source = os.path.join(server, "server.properties")
+            with open(source, "w", encoding="utf-8") as f:
+                f.write("motd=test")
+            cfg = dict(panel.DEFAULTS)
+            with mock.patch.object(panel, "server_dir", return_value=server), \
+                 mock.patch.object(panel, "BACKUP_DIR", backups), \
+                 mock.patch.object(panel, "load_cfg", return_value=cfg), \
+                 mock.patch.object(panel.SERVER, "running", return_value=False), \
+                 mock.patch.object(panel.zipfile.ZipFile, "write",
+                                   side_effect=PermissionError(13, "Permission denied")), \
+                 mock.patch.object(panel, "notify"):
+                with self.assertRaises(panel.ApiError) as error:
+                    panel.make_backup("manual", backup_type="config")
+
+        self.assertIn(source, str(error.exception))
+        self.assertIn("backup archive", str(error.exception))
+        self.assertIn(backups, str(error.exception))
+
+    def test_backup_file_walker_reports_unreadable_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            server = os.path.join(root, "server")
+            blocked = os.path.join(server, "plugins")
+            os.makedirs(blocked)
+            error = PermissionError(13, "Permission denied", blocked)
+            with mock.patch.object(panel.os, "walk", side_effect=lambda *args, **kwargs: kwargs["onerror"](error)):
+                with self.assertRaises(panel.ApiError) as raised:
+                    panel.backup_files(server, "full")
+
+        self.assertIn(blocked, str(raised.exception))
+        self.assertIn("Could not access server folder", str(raised.exception))
+
     def test_backup_verification_detects_corrupt_file_data(self):
         with tempfile.TemporaryDirectory() as root:
             path = os.path.join(root, "corrupt.zip")

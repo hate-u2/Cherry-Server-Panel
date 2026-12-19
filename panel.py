@@ -707,18 +707,50 @@ def iter_files(root, skip=()):
             yield os.path.join(dp, f)
 
 
+def _make_writable(path):
+    try:
+        os.chmod(path, os.stat(path).st_mode | 0o200)
+    except OSError:
+        pass
+
+
+def remove_path(path):
+    """Delete a file or folder; clears the read-only flag first (Windows refuses to delete read-only files)."""
+    def retry(func, target, exc_info):
+        error = exc_info[1] if isinstance(exc_info, tuple) else exc_info
+        if isinstance(error, PermissionError) and os.path.lexists(target):
+            _make_writable(target)
+            _make_writable(os.path.dirname(target))
+            func(target)
+        else:
+            raise error
+    if os.path.isdir(path) and not os.path.islink(path):
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=lambda f, t, e: retry(f, t, e))
+        else:
+            shutil.rmtree(path, onerror=retry)
+        return
+    try:
+        os.remove(path)
+    except PermissionError:
+        _make_writable(path)
+        os.remove(path)
+
+
 def safe_extract(zpath, dest, job=None):
     dest = os.path.realpath(dest)
     with zipfile.ZipFile(zpath) as z:
         infos = z.infolist()
         for i, m in enumerate(infos):
-            tp = os.path.realpath(os.path.join(dest, m.filename))
+            tp = os.path.realpath(os.path.join(dest, *m.filename.replace("\\", "/").split("/")))
             if os.path.normcase(tp) != os.path.normcase(dest) and not os.path.normcase(tp).startswith(os.path.normcase(dest) + os.sep):
                 raise ApiError("The zip contains unsafe paths")
             if m.is_dir():
                 os.makedirs(tp, exist_ok=True)
                 continue
             os.makedirs(os.path.dirname(tp), exist_ok=True)
+            if os.path.isfile(tp) and not os.access(tp, os.W_OK):
+                _make_writable(tp)
             with z.open(m) as src, open(tp, "wb") as out:
                 shutil.copyfileobj(src, out)
             if job is not None:
@@ -838,6 +870,7 @@ from task_scheduler import (
     task_rule_matches,
     execute_panel_task,
     finish_scheduled_task,
+    launch_auto_plugin_check,
     launch_scheduled_task,
     run_scheduled_tasks,
     restart_sequence,
@@ -1152,6 +1185,8 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             log_event(logging.ERROR, "api_file_error", method=method, path=u.path,
                       error=e.strerror or str(e))
+            if method == "POST" and not self._body_read:
+                drain(self)
             self._json({"error": f"File error: {e.strerror or e}"}, 400)
         except Exception:
             _logger.exception("api_request_failed", extra={
@@ -1159,6 +1194,8 @@ class Handler(BaseHTTPRequestHandler):
                 "event_fields": {"method": method, "path": u.path},
             })
             try:
+                if method == "POST" and not self._body_read:
+                    drain(self)
                 self._json({"error": "Internal server error. Check the panel log for details."}, 500)
             except Exception:
                 pass
@@ -1192,7 +1229,7 @@ def required_permission(method, path):
         return "files"
     if path.startswith("/api/queue") or path.startswith("/api/mr/"):
         return "plugins"
-    if path.startswith("/api/backups/"):
+    if path == "/api/backups" or path.startswith("/api/backups/"):
         return "backups"
     if path.startswith("/api/tasks"):
         return "tasks"
@@ -2605,6 +2642,7 @@ def f_newfile(h, q, b):
 @route("POST", "/api/files/delete")
 def f_delete(h, q, b):
     errs = 0
+    first_error = ""
     paths = b.get("paths", [])
     if not isinstance(paths, list):
         raise ApiError("Choose files or folders to delete")
@@ -2615,12 +2653,14 @@ def f_delete(h, q, b):
         try:
             if os.path.isfile(p) and not os.path.islink(p):
                 file_history_snapshot(p)
-            shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+            remove_path(p)
         except (OSError, ApiError) as e:
             errs += 1
+            first_error = first_error or f"{rel}: {getattr(e, 'strerror', None) or e}"
             SERVER.add(f"[panel] Could not delete {rel}: {e}")
     if errs:
-        raise ApiError(f"{errs} item(s) could not be deleted (are they in use by the running server?)")
+        raise ApiError(f"{errs} item(s) could not be deleted ({first_error}). "
+                       "Files in use by the running server can't be removed until it stops.")
     return {"ok": True}
 
 
@@ -2807,8 +2847,17 @@ def f_upload(h, q, b):
         drain(h)
         raise
     tmp = target + ".uploading"
-    receive(h, tmp)
-    os.replace(tmp, target)
+    try:
+        receive(h, tmp)
+        if os.path.isfile(target) and not os.access(target, os.W_OK):
+            _make_writable(target)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     return {"ok": True}
 
 
@@ -4328,8 +4377,16 @@ def restore_backup_file(path, destination, job=None):
                     if not info.is_dir() and backup_member_name(info.filename) == member)
         target = safe_path(member)
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        with archive.open(info) as source, open(target, "wb") as output:
-            shutil.copyfileobj(source, output)
+        part = target + "." + uuid.uuid4().hex[:8] + ".restoring"
+        try:
+            with archive.open(info) as source, open(part, "wb") as output:
+                shutil.copyfileobj(source, output)
+            if os.path.isfile(target) and not os.access(target, os.W_OK):
+                _make_writable(target)
+            os.replace(part, target)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
     if job is not None:
         job["progress"] = 1
     return f"Restored {member}"
@@ -4346,7 +4403,7 @@ def restore_backup(path, job=None):
             existing = []
         extras = [fp for fp in existing if rel_of(fp) not in wanted]
         for i, fp in enumerate(extras):
-            os.remove(fp)
+            remove_path(fp)
             if job is not None:
                 job["progress"] = (i + 1) / max(len(extras) + len(entries), 1)
     safe_extract(path, server_dir(), job)
