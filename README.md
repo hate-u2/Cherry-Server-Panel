@@ -1,5 +1,5 @@
 # Cherry Server Panel
-## Code Contains A Majority Of AI
+## Code Decent Amount Of AI
 
 A self-hosted Minecraft server panel.
 
