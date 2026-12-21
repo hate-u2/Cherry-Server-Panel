@@ -4525,15 +4525,27 @@ class PanelServer(ThreadingHTTPServer):
                 self.shutdown_request(secured)
 
 
-def relaunch():
-    """Run the updated panel and wait for it, so start.bat / start.sh keep working unchanged."""
-    child = subprocess.Popen([sys.executable, os.path.join(BASE, "panel.py")], cwd=BASE)
-    signal.signal(signal.SIGTERM, lambda *a: child.terminate())
+RESTART_EXIT_CODE = 42
+
+
+def supervise():
+    """Run the panel in a child process and start a fresh one when it asks to restart.
+
+    This process never runs the panel itself, so no old scheduler or monitor threads survive an update."""
+    env = dict(os.environ, CHERRY_PANEL_CHILD="1")
+    child = None
+    signal.signal(signal.SIGTERM, lambda *a: child and child.terminate())
     while True:
-        try:
-            return child.wait()
-        except KeyboardInterrupt:  # the new panel gets it too and shuts down cleanly
-            pass
+        child = subprocess.Popen([sys.executable, os.path.join(BASE, "panel.py")], cwd=BASE, env=env)
+        while True:
+            try:
+                code = child.wait()
+                break
+            except KeyboardInterrupt:  # the panel gets it too and shuts down cleanly
+                pass
+        if code != RESTART_EXIT_CODE:
+            return code
+        print("Restarting the updated panel...")
 
 
 SERVICE_MODULES = (
@@ -4632,9 +4644,11 @@ def main():
             SERVER.stop(wait=True)
     if RESTART_PANEL:
         httpd.server_close()
-        print("Restarting the updated panel...")
-        sys.exit(relaunch())
+        sys.exit(RESTART_EXIT_CODE)
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.pop("CHERRY_PANEL_CHILD", None):
+        main()
+    else:
+        sys.exit(supervise())
