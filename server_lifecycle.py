@@ -19,6 +19,8 @@ def bind_runtime(namespace, preserve=None):
 
 # ---------------------------------------------------------------- server process
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+import hosted_process
+
 RE_DONE = re.compile(r"Done \([\d.,]+s\)!")
 RE_JOIN = re.compile(r"\]: (\S+) joined the game")
 RE_LEAVE = re.compile(r"\]: (\S+) left the game")
@@ -227,9 +229,8 @@ class Server:
                 recover_startup_updates()
                 apply_queue()
                 cmd = build_cmd(c)
-                kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
-                p = subprocess.Popen(cmd, cwd=d, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True, encoding="utf-8", errors="replace", bufsize=1, **kw)
+                p = hosted_process.launch(cmd, d, {"done": RE_DONE.pattern, "version": RE_VER.pattern,
+                                                   "join": RE_JOIN.pattern, "leave": RE_LEAVE.pattern})
             except FileNotFoundError:
                 release_server_lock(lock_handle)
                 recover_startup_updates()
@@ -259,6 +260,36 @@ class Server:
             self.add("[panel] Starting: " + " ".join(cmd))
             self._record_incident("server_starting", "Server startup started", {"jar": c["jar"]})
             threading.Thread(target=self._reader, args=(p,), daemon=True).start()
+
+    def attach(self):
+        """Reconnect to a server that kept running while the panel restarted."""
+        d = server_dir()
+        p = hosted_process.attach(d)
+        if not p:
+            return False
+        with self.lock:
+            try:
+                self._process_lock_handle = acquire_server_lock(d)
+            except ApiError as e:
+                self.add(f"[panel] {e}")
+            for line in p.history:  # shown only, so nothing is announced or recorded twice
+                self.add(line)
+            self.proc, self.started = p, p.started
+            self.state = "online" if p.ready else "starting"
+            self.players = set(p.players)
+            self.mc_version = p.version
+            self.startup_diagnostic = "Server reported ready." if p.ready else "Waiting for the server to report ready."
+            self.add("[panel] Reconnected to the running server.")
+            threading.Thread(target=self._reader, args=(p,), daemon=True).start()
+        return True
+
+    def detach(self):
+        """Let go of the server without stopping it, before the panel restarts."""
+        with self.lock:
+            if self.running():
+                self.proc.detached = True
+                release_server_lock(self._process_lock_handle)
+                self._process_lock_handle = None
 
     def start_safe(self):
         try:

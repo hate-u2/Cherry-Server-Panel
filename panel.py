@@ -979,7 +979,7 @@ def new_session(h, name="owner"):
             "csrf": secrets.token_urlsafe(32),
         }
     h.session_token = tok
-    secure = "; Secure" if load_cfg().get("https_enabled") else ""
+    secure = "; Secure" if isinstance(getattr(h, "connection", None), ssl.SSLSocket) else ""
     h.set_cookie = f"mcp_session={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age={timeout}{secure}"
 
 
@@ -1076,7 +1076,7 @@ class Handler(BaseHTTPRequestHandler):
             self.set_cookie = (
                 f"mcp_session={token}; HttpOnly; SameSite=Strict; Path=/; "
                 f"Max-Age={timeout}"
-                + ("; Secure" if config.get("https_enabled") else "")
+                + ("; Secure" if isinstance(getattr(self, "connection", None), ssl.SSLSocket) else "")
             )
         if name == "owner":
             return name, "owner"
@@ -2939,11 +2939,9 @@ def update_check(h, q, b):
 @route("POST", "/api/update/apply")
 def update_apply(h, q, b):
     global RESTART_PANEL
-    if SERVER.running():
-        raise ApiError("Stop the Minecraft server before updating the panel", 409)
+    if BACKUP_LOCK.locked() or SERVER.restart_active:
+        raise ApiError("Wait for the backup or server restart to finish before updating the panel", 409)
     with SERVER.lock:
-        if SERVER.running():
-            raise ApiError("Stop the Minecraft server before updating the panel", 409)
         try:
             result = update.apply(server_dir())
         except update.UpdateError as e:
@@ -4506,6 +4504,27 @@ def panel_tls_context(config):
     return context
 
 
+class PanelServer(ThreadingHTTPServer):
+    """Answers HTTP and, when a TLS context is set, HTTPS on the same port."""
+    tls = None
+
+    def finish_request(self, request, client_address):
+        if not self.tls:
+            return super().finish_request(request, client_address)
+        try:
+            request.settimeout(10)
+            is_tls = request.recv(1, socket.MSG_PEEK) == b"\x16"  # first byte of a TLS handshake
+            secured = self.tls.wrap_socket(request, server_side=True) if is_tls else request
+            secured.settimeout(None)
+        except OSError:
+            return
+        try:
+            super().finish_request(secured, client_address)
+        finally:
+            if secured is not request:
+                self.shutdown_request(secured)
+
+
 def relaunch():
     """Run the updated panel and wait for it, so start.bat / start.sh keep working unchanged."""
     child = subprocess.Popen([sys.executable, os.path.join(BASE, "panel.py")], cwd=BASE)
@@ -4561,14 +4580,17 @@ def main():
     except ApiError as e:
         _logger.exception("background_task_recovery_failed")
         SERVER.startup_diagnostic = f"Background task recovery failed: {e}"
+    attached = SERVER.attach()
     try:
-        recover_startup_updates()
+        if not attached:
+            recover_startup_updates()
     except ApiError as e:
         _logger.exception("plugin_update_recovery_failed")
         SERVER.startup_diagnostic = f"Automatic update recovery failed: {e}"
     c = load_cfg()
     os.makedirs(server_dir(), exist_ok=True)
-    SERVER.load_tail()
+    if not attached:
+        SERVER.load_tail()
     try:
         tls = panel_tls_context(c)
     except ApiError as e:
@@ -4576,22 +4598,21 @@ def main():
         sys.exit(1)
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=monitor, daemon=True).start()
-    if c["auto_start"]:
+    if c["auto_start"] and not attached:
         threading.Timer(2, SERVER.start_safe).start()
     try:
-        httpd = ThreadingHTTPServer((c["host"], int(c["port"])), Handler)
+        httpd = PanelServer((c["host"], int(c["port"])), Handler)
     except OSError as e:
         print(f"\nCould not open port {c['port']}: {e}\nIs the panel already running? You can change the port in panel_config.json.")
         sys.exit(1)
-    if tls:
-        httpd.socket = tls.wrap_socket(httpd.socket, server_side=True)
+    httpd.tls = tls
     httpd.daemon_threads = True
     HTTPD = httpd
-    scheme = "https" if tls else "http"
     print("=" * 60)
     print(f"  Cherry Server Panel {VERSION} is running")
-    print(f"  On this PC:      {scheme}://localhost:{c['port']}")
-    print(f"  On your network: {scheme}://{lan_ip()}:{c['port']}")
+    for scheme in ("http", "https") if tls else ("http",):
+        print(f"  On this PC:      {scheme}://localhost:{c['port']}")
+        print(f"  On your network: {scheme}://{lan_ip()}:{c['port']}")
     if not c["pw_hash"]:
         print(f"\n  First run: open the panel and create your password.")
         print(f"  Setup code:  {SETUP_CODE}")
@@ -4604,7 +4625,9 @@ def main():
     except KeyboardInterrupt:
         print("\nShutting down...")
     finally:
-        if SERVER.running():
+        if RESTART_PANEL:
+            SERVER.detach()
+        elif SERVER.running():
             print("Stopping the Minecraft server (this can take a moment)...")
             SERVER.stop(wait=True)
     if RESTART_PANEL:

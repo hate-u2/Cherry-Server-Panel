@@ -48,7 +48,7 @@ def _backup_iter_files(root, skip=()):
         for name in files:
             if os.path.normcase(directory) == os.path.normcase(root) and name in skip:
                 continue
-            if name in BACKUP_SKIP_FILES:
+            if name in BACKUP_SKIP_FILES or name.lower().endswith(".lck"):
                 continue
             yield os.path.join(directory, name)
 

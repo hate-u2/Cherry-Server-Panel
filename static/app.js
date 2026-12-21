@@ -1959,8 +1959,7 @@ VIEWS.settings = el => {
         $("#upa").disabled = !r.available;
       }
       if (id === "upa") {
-        if (S.st.state !== "offline") return toast("Stop the server first", "err");
-        if (!await dialog({ title: "Update the panel?", text: "The panel restarts and you log in again. The previous program files are kept in the panel-backups folder.", ok: "Update" })) return;
+        if (!await dialog({ title: "Update the panel?", text: "The panel restarts and you log in again. The Minecraft server keeps running. The previous program files are kept in the panel-backups folder.", ok: "Update" })) return;
         $("#upa").disabled = true; $("#upr").textContent = "Downloading…";
         const r = await post("/api/update/apply");
         if (!r.changed.length) { $("#upr").textContent = "Already up to date"; return; }

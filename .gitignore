@@ -31,3 +31,5 @@ __pycache__/
 *.tmp
 *.part
 *.uploading
+
+panel_host_*
