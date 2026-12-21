@@ -48,9 +48,23 @@ def _backup_iter_files(root, skip=()):
         for name in files:
             if os.path.normcase(directory) == os.path.normcase(root) and name in skip:
                 continue
-            if name in BACKUP_SKIP_FILES or name.lower().endswith(".lck"):
+            if name in BACKUP_SKIP_FILES or name.lower().endswith((".lck", ".lock")):
                 continue
             yield os.path.join(directory, name)
+
+
+def _backup_locked(path):
+    """True when another program holds the file locked (Windows then refuses to read it).
+
+    Java servers and plugins lock files with byte-range locks: opening works, reading fails."""
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def backup_world_dirs(directory):
@@ -155,8 +169,12 @@ def make_backup(label="manual", job=None, backup_type="full"):
         method = zipfile.ZIP_DEFLATED if cfg.get("backup_compression", True) else zipfile.ZIP_STORED
         level = int(cfg.get("backup_compression_level", 6))
         try:
+            skipped = []
             with zipfile.ZipFile(tmp, "w", method, compresslevel=level if method == zipfile.ZIP_DEFLATED else None) as zf:
                 for i, fp in enumerate(files):
+                    if _backup_locked(fp):
+                        skipped.append(os.path.relpath(fp, d))
+                        continue
                     try:
                         zf.write(fp, os.path.relpath(fp, d))
                     except OSError as e:
@@ -173,8 +191,11 @@ def make_backup(label="manual", job=None, backup_type="full"):
                     if job is not None and i % 25 == 0:
                         job["progress"] = i / max(len(files), 1)
                 zf.comment = json.dumps({"version": 1, "type": backup_type, "label": label,
-                                         "created": int(time.time()), "file_count": len(files),
+                                         "created": int(time.time()), "file_count": len(files) - len(skipped),
                                          "verified": True}).encode("utf-8")
+            if skipped:
+                SERVER.add(f"[panel] Backup skipped {len(skipped)} file(s) locked by another program: "
+                           + ", ".join(skipped[:5]) + (" ..." if len(skipped) > 5 else ""))
         except PermissionError as e:
             raise ApiError(
                 f"Permission denied writing backup archive '{tmp}'. Check write access to '{BACKUP_DIR}'."
@@ -200,7 +221,8 @@ def make_backup(label="manual", job=None, backup_type="full"):
             except OSError as e:
                 SERVER.add(f"[panel] Could not remove expired backup {b['name']}: {e}")
         size = os.path.getsize(os.path.join(BACKUP_DIR, name))
-        notify("backup", f"💾 {backup_type.title()} backup saved and verified: {name} ({size} bytes)")
+        notify("backup", f"💾 {backup_type.title()} backup saved and verified: {name} ({size} bytes)"
+               + (f", {len(skipped)} locked file(s) skipped" if skipped else ""))
         return f"Backup saved and verified: {name}"
     except Exception as e:
         notify("backup_failure", f"⚠️ Backup failed: {e}")
