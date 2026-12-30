@@ -212,7 +212,7 @@ class Server:
             pass
 
     def start(self):
-        if BACKUP_LOCK.locked():
+        if BACKUP_LOCK.locked() and not SNAPSHOT_READY.is_set():
             raise ApiError("Wait for the current backup or restore operation to finish before starting the server.", 409)
         with self.lock:
             if self.running():
@@ -595,7 +595,12 @@ class Server:
 
         def work():
             try:
+                # Stay online until a backup has finished reading the live files.
+                while BACKUP_LOCK.locked() and not SNAPSHOT_READY.is_set():
+                    self.restart_progress = "waiting for backup"
+                    time.sleep(1)
                 if self.running():
+                    self.restart_progress = "stopping"
                     self.add("[panel] Restarting server...")
                     self.stop(wait=True)
                 if self.running():

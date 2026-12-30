@@ -55,12 +55,12 @@ DEFAULTS = dict(
     active_server_profile="default",
     server_dir="server", jar="server.jar",
     java_path="java", xms="2G", xmx="4G", jvm_args="", server_args="nogui",
-    auto_start=False, restart_on_crash=True, stop_timeout=90,
+    auto_start=False, restart_on_crash=True, stop_timeout=600,
     restart_times=["05:00"], restart_warn=True,
     maintenance_mode=False, maintenance_message="Server maintenance in progress. Please try again later.",
     startup_profiles=[],
     backup_enabled=False, backup_time="04:30", backup_keep=7, backup_before_restart=False,
-    backup_type="full", backup_compression=True, backup_compression_level=6,
+    backup_type="full", backup_compression=True, backup_compression_level=1,
     queue_mode=False, users={},
     roles=DEFAULT_ROLES, session_timeout_minutes=120,
     https_enabled=False, https_certfile="", https_keyfile="",
@@ -75,9 +75,9 @@ DEFAULTS = dict(
     discord_webhook="", discord_token="", discord_channel="", discord_changelog_webhook="", discord_changelog_channel="",
     discord_plugin_install_template="Installed {plugin} {new_version} at {timestamp}",
     discord_plugin_update_template="Updated {plugin} from {old_version} to {new_version} at {timestamp}",
-    discord_events=["start", "stop", "restart", "crash", "backup", "backup_failure",
+    discord_events=["start", "stop", "restart", "crash", "backup", "backup_failure", "backup_progress",
                     "plugin_install", "plugin_update", "plugin_remove", "task_failure",
-                    "performance_warning"], discord_events_version=3,
+                    "performance_warning"], discord_events_version=4,
     discord_event_channels={}, discord_embed_enabled=False, discord_embed_title="Cherry Server Panel",
     discord_embed_footer="Server notifications", discord_embed_color="#eb87aa",
     discord_performance_tps_threshold=18.0, discord_performance_mspt_threshold=50.0,
@@ -288,6 +288,9 @@ def load_cfg():
                         "restart", "backup_failure", "plugin_install", "plugin_update",
                         "plugin_remove", "task_failure", "performance_warning"]))
                     c["discord_events_version"] = 3
+                if saved.get("discord_events_version", 0) < 4:  # the live backup tracker is new
+                    c["discord_events"] = list(dict.fromkeys(c["discord_events"] + ["backup_progress"]))
+                    c["discord_events_version"] = 4
                 if not isinstance(c.get("discord_event_channels"), dict):
                     c["discord_event_channels"] = {}
         except FileNotFoundError:
@@ -819,6 +822,7 @@ from discord_integration import (
     discord_target,
     discord_is_configured,
     discord_send,
+    start_backup_progress,
     dispatch_discord_notifications,
     schedule_discord_dispatch,
     notify,
@@ -849,6 +853,8 @@ from server_lifecycle import (
 import backup_management
 from backup_management import (
     BACKUP_LOCK,
+    SNAPSHOT_READY,
+    backup_status,
     BACKUP_TYPES,
     BACKUP_SKIP,
     CONFIG_EXTENSIONS,
@@ -4180,7 +4186,7 @@ def discord_save(h, q, b):
         c["discord_performance_tps_threshold"] = tps_threshold
         c["discord_performance_mspt_threshold"] = mspt_threshold
         c["discord_performance_cooldown"] = cooldown
-        c["discord_events_version"] = 3
+        c["discord_events_version"] = 4
         save_cfg(c)
     if b.get("clear"):
         discord_bot_stop()
@@ -4272,7 +4278,7 @@ def theme_save(h, q, b):
 # ---- backups
 @route("GET", "/api/backups")
 def bk_list(h, q, b):
-    return {"items": list_backups(), "running": BACKUP_LOCK.locked()}
+    return {"items": list_backups(), "running": BACKUP_LOCK.locked(), **backup_status()}
 
 @route("GET", "/api/backups/preview")
 def bk_preview(h, q, b):

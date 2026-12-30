@@ -83,7 +83,7 @@ def execute_panel_task(task, job):
             raise ApiError("The server is not running", 409)
         SERVER.restart()
         deadline = time.time() + int(load_cfg().get("stop_timeout", 90)) + 200
-        while SERVER.restart_active and time.time() < deadline:
+        while SERVER.restart_active and (time.time() < deadline or BACKUP_LOCK.locked()):
             job["message"] = "Server restart: " + (SERVER.restart_progress or "in progress")
             job["progress"] = 0.25 if SERVER.restart_progress == "stopping" else 0.65
             time.sleep(0.25)

@@ -3,10 +3,13 @@ import asyncio
 import hashlib
 import os
 import threading
+import urllib.parse
+import time
+import json
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import TYPE_CHECKING
 
-_OWN_EXPORTS = frozenset(('discord_bot_start', 'discord_bot_status', 'discord_bot_stop', 'discord_delivery_load', 'discord_delivery_save', 'discord_is_configured', 'discord_send', 'discord_target', 'dispatch_discord_notifications', 'notify', 'notify_plugin_change', 'schedule_discord_dispatch',))
+_OWN_EXPORTS = frozenset(('discord_bot_start', 'discord_bot_status', 'discord_bot_stop', 'discord_delivery_load', 'discord_delivery_save', 'discord_is_configured', 'discord_send', 'discord_target', 'dispatch_discord_notifications', 'notify', 'notify_plugin_change', 'schedule_discord_dispatch', 'start_backup_progress',))
 __all__ = tuple(_OWN_EXPORTS)
 
 if TYPE_CHECKING:
@@ -19,7 +22,7 @@ def bind_runtime(namespace, preserve=None):
 
 
 # ---------------------------------------------------------------- discord
-EVENTS = ("start", "stop", "restart", "crash", "join", "leave", "backup", "backup_failure",
+EVENTS = ("start", "stop", "restart", "crash", "join", "leave", "backup", "backup_failure", "backup_progress",
           "plugin_install", "plugin_update", "plugin_remove", "task_failure", "performance_warning")
 DISCORD_DELIVERY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "discord-delivery.json")
 _discord_state_lock = threading.RLock()
@@ -299,6 +302,104 @@ def schedule_discord_dispatch():
             threading.Thread(target=dispatch_discord_notifications, daemon=True).start()
     except (ApiError, OSError) as e:
         SERVER.add(f"[panel] Could not start Discord delivery: {e}")
+
+
+# Share of the whole backup that each step covers: (start, size). Rough, since disks differ.
+_SNAPSHOT_WEIGHTS = ((0, 35), (35, 5), (40, 40), (80, 20))
+_DIRECT_WEIGHTS = (None, None, (0, 65), (65, 35))
+_STEP_NAMES = ("Copying changes", "Final copy", "Compressing", "Verifying")
+
+
+def backup_progress_text(state, snapshot):
+    """The message for one backup. `snapshot` says whether it includes the two copy steps."""
+    step, outcome = state.get("step"), state.get("state")
+    weights = _SNAPSHOT_WEIGHTS if snapshot else _DIRECT_WEIGHTS
+    percent = 0
+    if step is not None and weights[step]:
+        start, size = weights[step]
+        percent = int(start + size * min(max(state.get("progress") or 0, 0), 1))
+    if outcome == "success":
+        percent = 100
+    filled = percent // 10
+    block = ":red_square:" if outcome == "failed" else ":green_square:"
+    title = {"success": "\u2705 **Backup complete**", "failed": "\u274c **Backup failed**"}.get(
+        outcome, "\U0001F4BE **Backup running**")
+    lines = [f"{title} ({state.get('type')}, {state.get('label')})",
+             f"{block * filled}{':black_large_square:' * (10 - filled)} **{percent}%**"]
+    if outcome == "running":
+        for index, name in enumerate(_STEP_NAMES):
+            if weights[index]:
+                done = step is not None and index < step
+                mark = "\u2705" if done else "\u23f3" if index == step else "\u25ab\ufe0f"
+                lines.append(f"{mark} {name}")
+        lines.append(f"Started <t:{state.get('started')}:R>")
+    else:
+        lines.append(f"Finished <t:{state.get('finished')}:f>")
+        if outcome == "failed":  # the error can contain file paths, so it stays in the panel
+            lines.append("Open the panel to see what went wrong.")
+    return "\n".join(lines)
+
+
+class _BackupProgress:
+    """One Discord message, edited as the backup moves along. Never slows or fails the backup."""
+
+    def __init__(self, state, webhook, channel, token):
+        self.state, self.final, self.done = state, None, threading.Event()
+        self.message_id, self.sent, self.snapshot = None, None, False
+        self.headers = {"User-Agent": "DiscordBot (cherry-server-panel, 3.0)", "Content-Type": "application/json"}
+        if webhook:
+            parts = urllib.parse.urlsplit(webhook)
+            self.base = urllib.parse.urlunsplit(parts._replace(path=parts.path.rstrip("/") + "/messages", query=""))
+            query = dict(urllib.parse.parse_qsl(parts.query))
+            self.post_url = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(dict(query, wait="true"))))
+            self.query = "?" + parts.query if parts.query else ""
+        else:
+            self.base = self.post_url = f"https://discord.com/api/v10/channels/{channel}/messages"
+            self.query = ""
+            self.headers["Authorization"] = "Bot " + token
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def finish(self, state):
+        self.final = dict(state)
+        self.done.set()
+
+    def _update(self, state):
+        step = state.get("step")
+        self.snapshot = self.snapshot or (step is not None and step < 2)
+        text = backup_progress_text(state, self.snapshot)
+        if text == self.sent:
+            return True
+        body = json.dumps({"content": text, "allowed_mentions": {"parse": []}}).encode()
+        url = f"{self.base}/{self.message_id}{self.query}" if self.message_id else self.post_url
+        request = urllib.request.Request(url, body, self.headers, method="PATCH" if self.message_id else "POST")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if not self.message_id:
+                    self.message_id = json.load(response)["id"]
+        except (OSError, ValueError, KeyError) as e:
+            SERVER.add(f"[panel] Could not update the Discord backup tracker: {e}")
+            return False
+        self.sent = text
+        return True
+
+    def _run(self):
+        wait = 0
+        while not self.done.wait(wait):
+            wait = 5 if self._update(dict(self.state)) else 30  # back off if Discord refuses
+        for _ in range(3):
+            if self._update(self.final):
+                return
+            time.sleep(10)
+
+
+def start_backup_progress(state):
+    """Post a live progress message for a backup, or return None if that is not set up."""
+    c = load_cfg()
+    if "backup_progress" not in c.get("discord_events", []) or not discord_is_configured("backup_progress"):
+        return None
+    webhook, channel = discord_target(c, "backup_progress")
+    return _BackupProgress(state, webhook, channel, c.get("discord_token", ""))
 
 
 def notify(event, text, dedupe_key=""):

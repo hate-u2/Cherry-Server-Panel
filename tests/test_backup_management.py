@@ -268,6 +268,60 @@ class BackupManagementTests(unittest.TestCase):
                 self.assertEqual(f.read(), "new")
             self.assertFalse(os.path.exists(os.path.join(server, "other.yml")))
 
+    def test_running_server_only_pauses_saving_for_the_final_copy(self):
+        with tempfile.TemporaryDirectory() as root:
+            server = os.path.join(root, "server")
+            backups = os.path.join(root, "backups")
+            os.makedirs(os.path.join(server, "world"))
+            with open(os.path.join(server, "world", "level.dat"), "wb") as f:
+                f.write(b"data")
+            events = []
+            real_write = zipfile.ZipFile.write
+
+            def write(archive, *args, **kwargs):
+                events.append(("zip", panel.SNAPSHOT_READY.is_set()))
+                return real_write(archive, *args, **kwargs)
+
+            with mock.patch.object(panel, "server_dir", return_value=server), \
+                 mock.patch.object(panel, "BACKUP_DIR", backups), \
+                 mock.patch.object(panel, "load_cfg", return_value=dict(panel.DEFAULTS)), \
+                 mock.patch.object(panel.SERVER, "running", return_value=True), \
+                 mock.patch.object(panel.SERVER, "send", side_effect=lambda c, echo=True: events.append(c)), \
+                 mock.patch.object(panel.SERVER, "lines_since", return_value=[(1, "Saved the game")]), \
+                 mock.patch.object(panel.zipfile.ZipFile, "write", write), \
+                 mock.patch.object(panel, "notify"):
+                panel.make_backup("manual")
+                name = panel.list_backups()[0]["name"]
+
+            self.assertEqual(events, ["save-off", "save-all flush", "save-on", ("zip", True)])
+            with zipfile.ZipFile(os.path.join(backups, name)) as archive:
+                self.assertEqual(archive.read("world/level.dat"), b"data")
+
+    def test_tracker_records_automatic_backup_results(self):
+        with tempfile.TemporaryDirectory() as root:
+            server = os.path.join(root, "server")
+            backups = os.path.join(root, "backups")
+            os.makedirs(server)
+            with open(os.path.join(server, "server.properties"), "w", encoding="utf-8") as f:
+                f.write("motd=test")
+            cfg = dict(panel.DEFAULTS, backup_enabled=True)
+            with mock.patch.object(panel, "server_dir", return_value=server), \
+                 mock.patch.object(panel, "BACKUP_DIR", backups), \
+                 mock.patch.object(panel, "load_cfg", return_value=cfg), \
+                 mock.patch.object(panel.SERVER, "running", return_value=False), \
+                 mock.patch.object(panel, "notify"):
+                panel.make_backup("auto")
+                done = panel.backup_status()
+                with mock.patch.object(panel.zipfile.ZipFile, "write", side_effect=OSError("disk")):
+                    with self.assertRaises(panel.ApiError):
+                        panel.make_backup("auto")
+                failed = panel.backup_status()
+
+        self.assertEqual(done["last_automatic"]["state"], "success")
+        self.assertIsNotNone(done["next_automatic"])
+        self.assertEqual(failed["last_automatic"]["state"], "failed")
+        self.assertFalse(panel.BACKUP_LOCK.locked())
+
     def test_backup_settings_validate_type_and_compression_level(self):
         cfg = dict(panel.DEFAULTS)
         with mock.patch.object(panel, "load_cfg", return_value=cfg), \

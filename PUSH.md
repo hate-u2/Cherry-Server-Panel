@@ -1,4 +1,4 @@
-# Push Alchemy-Lab to GitHub
+# Push Cherry Server Panel to GitHub
 
 Repo: https://github.com/hate-u2/Cherry-Server-Panel
 

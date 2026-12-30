@@ -560,6 +560,7 @@ VIEWS.discord = el => {
     const eventNames = {
       start: "Server startup", stop: "Server shutdown", restart: "Server restart", crash: "Server crash",
       join: "Player joined", leave: "Player left", backup: "Backup completed", backup_failure: "Backup failed",
+      backup_progress: "Live backup progress",
       plugin_install: "Plugin installed", plugin_update: "Plugin updated", plugin_remove: "Plugin removed",
       task_failure: "Scheduled task failed", performance_warning: "Performance warning",
     };
@@ -1520,11 +1521,46 @@ VIEWS.properties = el => {
 /* ---------- backups ---------- */
 VIEWS.backups = el => {
   el.innerHTML = `<div class="page-h"><h1>Backups</h1><div class="row"><select id="backupType" style="width:auto" aria-label="Backup type"><option value="full">Full server</option><option value="world">Worlds only</option><option value="config">Configuration only</option></select><button class="btn primary" id="bn">Back up now</button></div></div>
+    <div class="card" id="bt-status" style="margin-bottom:16px" aria-live="polite"></div>
     <div class="card flat" id="bl"></div><div id="backupPreview"></div>
     <p class="muted sm" style="margin-top:12px">New backups are verified ZIP files stored in the panel's <span class="mono">backups</span> folder, next to panel.py; use Verify to check existing archives. Full backups exclude logs, cache, crash reports and the update queue. World and full backups save and briefly pause world writes when the server is running.</p>`;
+  const STEPS = ["Copy changes", "Final copy", "Compress", "Verify"];
+  const span = s => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`;
+  const COLOR = { success: "var(--ok)", failed: "var(--bad)", running: "var(--warn)" };
+  const NAME = { success: "Succeeded", failed: "Failed", running: "Running" };
+  const badge = state => `<span class="tag" style="color:${COLOR[state]}">${NAME[state]}</span>`;
+  function track(d) {
+    const c = d.current, a = d.last_automatic, box = $("#bt-status", el);
+    if (!box) return;
+    let live = `<p class="muted sm">No backup is running.</p>`;
+    if (c && c.state === "running") {
+      const pct = Math.round((c.progress || 0) * 100);
+      const steps = c.step == null ? "" : `<div class="row" style="margin:8px 0">${STEPS.map((n, i) => `<span class="tag" style="color:${i < c.step ? "var(--ok)" : i === c.step ? "var(--accent)" : "var(--muted)"}">${i < c.step ? "✓" : i === c.step ? "●" : "○"} ${n}</span>`).join("")}</div>`;
+      live = `<div class="kv"><span>${esc(c.type)} backup (${esc(c.label)})</span><b>${badge("running")} ${span(Math.max(0, Math.floor(Date.now() / 1000) - c.started))}</b></div>${steps}
+        <div class="sm muted">${esc(c.message)} · ${pct}% of this step</div><div class="bar"><i style="width:${pct}%"></i></div>`;
+    } else if (c) {
+      live = `<div class="kv"><span>Last run (${esc(c.label)})</span><b>${badge(c.state)} ${fmtDate(c.finished)}</b></div>`;
+    }
+    const last = a ? `${badge(a.state === "running" ? "failed" : a.state)} ${fmtDate(a.finished)} · took ${span(a.finished - a.started)}` : "Not run yet";
+    box.innerHTML = `<h2>Backup tracker</h2>${live}
+      <div class="kv"><span>Last automatic backup</span><b>${last}</b></div>
+      ${a && a.state === "failed" ? `<p class="sm" style="color:var(--bad)">${esc(a.message)}</p>` : ""}
+      <div class="kv"><span>Next daily backup</span><b>${d.next_automatic ? fmtDate(d.next_automatic) : "Turned off (see Schedule)"}</b></div>`;
+  }
+  let wasRunning = false;
+  const tracker = setInterval(async () => {
+    if (!el.querySelector("#bt-status")) return clearInterval(tracker);
+    try {
+      const d = await api("/api/backups");
+      track(d);
+      if (wasRunning && !d.running) load();
+      wasRunning = d.running;
+    } catch (e) { /* the next tick tries again */ }
+  }, 2000);
   async function load() {
     try {
       const d = await api("/api/backups");
+      track(d);
       $("#bl").innerHTML = d.items.length ? `<table><thead><tr><th>Backup</th><th>Type</th><th class="num">Size</th><th class="num">Created</th><th></th></tr></thead><tbody>${d.items.map(b => `<tr><td class="n mono">${esc(b.name)}</td><td>${esc(b.type)}</td><td class="num">${fmtBytes(b.size)}</td><td class="num">${fmtDate(b.mtime)}</td><td class="act"><div class="backup-actions"><button class="ghost sm" data-d="${esc(b.name)}">Download</button><button class="ghost sm" data-p="${esc(b.name)}">Preview</button><button class="ghost sm" data-v="${esc(b.name)}">Verify</button><button class="ghost sm" data-r="${esc(b.name)}">Restore</button><button class="ghost sm" data-x="${esc(b.name)}">Delete</button></div></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No backups yet. Press “Back up now”, or turn on scheduled backups in Schedule.</div>`;
     } catch (e) { toast(e.message, "err"); }
   }
@@ -1571,7 +1607,7 @@ VIEWS.backups = el => {
     } catch (err) { toast(err.message, "err"); }
   };
   load();
-  return { onJob: load };
+  return { onJob: load, destroy: () => clearInterval(tracker) };
 };
 
 /* ---------- schedule ---------- */
